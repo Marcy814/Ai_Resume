@@ -1,20 +1,5 @@
 from __future__ import annotations
 
-"""
-Application Streamlit (UI) — propre et minimaliste.
-
-Objectif :
-- L'utilisateur charge son CV et une offre (fichier ou texte collé).
-- L'app affiche : similarité TF-IDF, similarité sémantique (OpenAI), couverture mots-clés,
-  propositions STAR et parsing ATS (Affinda).
-- Tous les scores sont présentés en pourcentage, avec une brève explication.
-
-Points d’attention :
-- Pas d’émojis. Interface sobre.
-- Les explications sont visibles directement sous chaque métrique.
-- Le .env réel ne doit **jamais** être commit (utiliser .env.example). Voir README.
-"""
-
 import html
 import json
 from pathlib import Path
@@ -22,23 +7,19 @@ from pathlib import Path
 import streamlit as st
 from dotenv import load_dotenv
 
-from parsing import read_any
-from scoring import compute_ats_scores
-from star_service import star_insights, keyword_sentences, star_table_from_resume
-from ats_vendor import parse_resume_affinda, parse_jd_affinda
+from services.parsing import read_any
+from services.scoring import compute_ats_scores
+from services.star_service import star_insights, keyword_sentences, star_table_from_resume
+from services.ats_vendor import parse_resume_affinda, parse_jd_affinda
 
-# -------- Boot --------
-# Charge les variables d'environnement depuis .env, si présent (non requis en production docker/CI)
+# ---------- Boot ----------
 load_dotenv(dotenv_path=Path(__file__).parent / ".env")
+st.set_page_config(page_title="Resume Assistant", page_icon=" ", layout="wide")
 
-# Config Streamlit : titre et thème sobres.
-st.set_page_config(page_title="Resume Analyzer 2.0", page_icon=" ", layout="wide")
-
-# -------- Styles (CSS) --------
-st.markdown(
-    """
+# ---------- CSS ----------
+st.markdown("""
 <style>
-.main .block-container { padding-top: 1rem; padding-bottom: 2rem; max-width: 1200px; }
+.main .block-container { padding-top: 1.0rem; padding-bottom: 2.0rem; }
 h1, h2, h3 { color: #0B5ED7; }
 .card {
   border: 1px solid #DCE3F0; border-radius: 12px; padding: 1rem 1.25rem;
@@ -52,87 +33,83 @@ h1, h2, h3 { color: #0B5ED7; }
 .metric-label { font-weight:600; color:#334155; margin:.25rem 0; }
 .small { font-size:.92rem; color:#4a5b75; }
 </style>
-""",
-    unsafe_allow_html=True,
-)
+""", unsafe_allow_html=True)
 
-# -------- Langues --------
-LANG = st.sidebar.radio("Langue / Language", ["Français", "English"], horizontal=True)
+# ---------- i18n ----------
+LANG = st.sidebar.radio("UI Language / Langue", ["Français", "English"], horizontal=True)
 
 T = {
     "Français": {
         "title": "Resume Analyzer 2.0",
         "caption": "Comparez votre CV à une offre : similarité TF-IDF, similarité sémantique (OpenAI), couverture des mots-clés, conseils STAR et parsing ATS (Affinda).",
-        "upload_cv": "Votre CV (PDF / DOCX / TXT)",
-        "upload_jd": "Offre d’emploi (description du poste)",
+        "upload_cv": " Votre CV (PDF/DOCX/TXT)",
+        "upload_jd": " Offre d’emploi (description du poste)",
         "jd_paste_label": "… ou collez le texte complet de l’offre ci-dessous",
-        "start": "Démarrer l’analyse",
-        "overview": "Aperçu",
+        "start": " Démarrer l’analyse",
+        "overview": "Overview",
         "keywords": "Mots-clés",
         "star": "Conseils STAR",
         "ats": "ATS (Affinda)",
-        "summary": "Résumé et explications",
-        "tfidf": "Similarité TF-IDF",
-        "coverage": "Couverture mots-clés",
-        "semantic": "Similarité sémantique",
+        "summary": "Résumé & explications",
+        "tfidf": "TF-IDF",
+        "coverage": "Couverture",
+        "semantic": "Sémantique",
         "global": "Score global",
-        "explain_tfidf": "Compare le vocabulaire entre CV et offre (cosinus sur vecteurs TF-IDF).",
-        "explain_sem": "Compare le sens (cosinus sur embeddings OpenAI).",
-        "explain_cov": "Part des mots-clés importants du poste présents dans le CV.",
-        "explain_glob": "Moyenne pondérée : TF-IDF × w1 + Couverture × w2 + Sémantique × w3.",
-        "present": "Couvert",
-        "missing_top": "Manquants (Top)",
-        "missing_help": "Astuce : insérez les manquants (si c’est vrai) dans des puces concrètes.",
-        "missing_sentences": "Exemples de phrases intégrant les mots manquants",
-        "star_what": "Méthode STAR : Situation, Tâche, Action, Résultat.",
-        "star_table": "Exemple STAR détaillé (extrait de votre CV)",
-        "star_rewrite": "Exemples de réécriture alignés sur l’offre",
-        "ats_actions": "Et maintenant (d’après l’extraction ATS) :",
-        "export": "Exporter le rapport (JSON)",
-        "jd_404": "L’analyse détaillée de l’offre (Affinda) n’est pas disponible sur votre plan (404). On continue avec le texte collé.",
+        "explain_tfidf": "Similarité de vocabulaire (cosinus sur vecteurs TF-IDF).",
+        "explain_sem": "Similarité de sens (cosinus sur embeddings OpenAI).",
+        "explain_cov": "Part des mots-clés importants du poste présents dans votre CV.",
+        "explain_glob": "Moyenne pondérée des trois métriques (réglages internes).",
+        "present": "Présents ",
+        "missing_top": "Manquants ⚠ (Top)",
+        "missing_help": "Astuce : insérez les manquants (si vrais) dans vos puces.",
+        "missing_sentences": "Exemples de phrases (avec les mots manquants)",
+        "star_what": "Qu’est-ce que STAR ? Situation • Tâche • Action • Résultat.",
+        "star_table": "STAR (exemple détaillé depuis votre CV)",
+        "star_rewrite": "Puces réécrites (alignées au poste)",
+        "ats_actions": "Que faire maintenant (à partir de l’extraction ATS) ?",
+        "export": "⬇ Export JSON",
+        "jd_404": "Parsing détaillé de l’offre indisponible sur votre plan Affinda (404). L’analyse continue avec le texte de l’offre.",
         "no_text": "—",
-        "start_hint": "Ajoutez un CV et une offre (fichier ou texte), puis lancez l’analyse.",
     },
     "English": {
         "title": "Resume Analyzer 2.0",
-        "caption": "Match your resume to a job description: TF-IDF similarity, semantic similarity (OpenAI), keyword coverage, STAR coaching, and ATS parsing (Affinda).",
-        "upload_cv": "Your Resume (PDF / DOCX / TXT)",
+        "caption": "Match your resume to a JD: TF-IDF similarity, semantic similarity (OpenAI), keyword coverage, STAR coaching, and ATS parsing (Affinda).",
+        "upload_cv": " Your Resume (PDF/DOCX/TXT)",
         "upload_jd": "Job Description (role text)",
         "jd_paste_label": "… or paste the full job description below",
-        "start": "Run analysis",
+        "start": " Run analysis",
         "overview": "Overview",
         "keywords": "Keywords",
         "star": "STAR Coaching",
         "ats": "ATS (Affinda)",
-        "summary": "Summary and explanations",
-        "tfidf": "TF-IDF similarity",
-        "coverage": "Keyword coverage",
-        "semantic": "Semantic similarity",
+        "summary": "Summary & explanations",
+        "tfidf": "TF-IDF",
+        "coverage": "Coverage",
+        "semantic": "Semantic",
         "global": "Overall score",
-        "explain_tfidf": "Compares vocabulary overlap (cosine over TF-IDF vectors).",
-        "explain_sem": "Compares meaning (cosine over OpenAI embeddings).",
-        "explain_cov": "Share of important JD keywords found in the resume.",
-        "explain_glob": "Weighted average: TF-IDF × w1 + Coverage × w2 + Semantic × w3.",
-        "present": "Covered",
-        "missing_top": "Missing (Top)",
+        "explain_tfidf": "Vocabulary similarity (cosine over TF-IDF vectors).",
+        "explain_sem": "Meaning similarity (cosine over OpenAI embeddings).",
+        "explain_cov": "Share of important job keywords found in your resume.",
+        "explain_glob": "Weighted average of the three metrics (internal settings).",
+        "present": "Covered ",
+        "missing_top": "Missing ⚠ (Top)",
         "missing_help": "Tip: weave missing keywords into bullets you truly own.",
-        "missing_sentences": "Example sentences using missing keywords",
-        "star_what": "STAR method: Situation, Task, Action, Result.",
-        "star_table": "Detailed STAR example (from your resume)",
-        "star_rewrite": "JD-aligned rewrite examples",
-        "ats_actions": "What to do next (based on ATS extraction):",
-        "export": "Export report (JSON)",
-        "jd_404": "Fine-grained JD parsing (Affinda) not available on your plan (404). Using pasted JD text.",
+        "missing_sentences": "Sentence examples (with missing keywords)",
+        "star_what": "What is STAR? Situation • Task • Action • Result.",
+        "star_table": "STAR (detailed example from your resume)",
+        "star_rewrite": "Rewritten bullets (JD-aligned)",
+        "ats_actions": "What to do next (based on ATS extraction)?",
+        "export": "⬇ Export JSON",
+        "jd_404": "Fine-grained JD parsing not available on your Affinda plan (404). Analysis falls back to your JD text.",
         "no_text": "—",
-        "start_hint": "Add a resume and a job description (file or pasted text), then run the analysis.",
     },
 }[LANG]
 
-# -------- Header --------
+# ---------- Header ----------
 st.title(T["title"])
 st.caption(T["caption"])
 
-# -------- Inputs --------
+# ---------- Inputs ----------
 colL, colR = st.columns(2)
 with colL:
     cv_file = st.file_uploader(T["upload_cv"], type=["pdf", "docx", "txt"])
@@ -148,13 +125,13 @@ if cv_file:
     try:
         cv_text = read_any(cv_file)
     except Exception as e:
-        st.error(f"Erreur CV : {e}" if LANG == "Français" else f"CV error: {e}")
+        st.error(f"CV error: {e}")
 
 if jd_file:
     try:
         jd_text = read_any(jd_file)
     except Exception as e:
-        st.error(f"Erreur offre : {e}" if LANG == "Français" else f"JD error: {e}")
+        st.error(f"JD error: {e}")
 
 if jd_paste.strip():
     jd_text = jd_paste
@@ -162,54 +139,46 @@ if jd_paste.strip():
 can_start = bool(cv_text and jd_text)
 start = st.button(T["start"], type="primary", disabled=not can_start)
 
-# -------- Tabs --------
+# ---------- Tabs ----------
 tab1, tab2, tab3, tab4 = st.tabs([T["overview"], T["keywords"], T["star"], T["ats"]])
 
 def _pct(x: float) -> int:
-    """Convertit une valeur [0..1] en pourcentage entier [0..100]."""
     try:
         return int(max(0, min(100, round(x * 100))))
     except Exception:
         return 0
 
 def _progress(label: str, value: float, explain: str):
-    """Affiche un label en gras avec % puis une barre de progression avec un texte d’explication."""
     p = _pct(value)
-    st.markdown(f"<div class='metric-label'>{html.escape(label)} : <b>{p}%</b></div>", unsafe_allow_html=True)
+    st.markdown(f"<div class='metric-label'>{html.escape(label)}: <b>{p}%</b></div>", unsafe_allow_html=True)
     st.progress(p, text=explain)
 
 def _badges(items: list[str], kind: str = "green"):
-    """Affiche une liste de mots sous forme de badges colorés (vert=présents, orange=manquants)."""
     if not items:
-        st.write(T["no_text"])
-        return
+        st.write(T["no_text"]); return
     cls = "pill-green" if kind == "green" else "pill-red"
     html_badges = "".join(f"<span class='pill {cls}'>{html.escape(w)}</span>" for w in items)
     st.markdown(html_badges, unsafe_allow_html=True)
 
 if start and can_start:
-    # ---- Parsing ATS via Affinda (CV) ----
+    # ---------- Affinda parse (CV) ----------
     cv_bytes = cv_file.getvalue()
-    with st.spinner("Parsing CV via Affinda…" if LANG == "English" else "Analyse du CV via Affinda…"):
+    with st.spinner("Parsing CV via Affinda…"):
         aff_cv = parse_resume_affinda(cv_bytes, cv_file.name)
 
-    # ---- Parsing ATS via Affinda (JD) — tolère 404 ----
+    # ---------- Affinda parse (JD) — gère 404 proprement ----------
     aff_jd = None
     if jd_text.strip():
         try:
-            with st.spinner("Parsing JD via Affinda…" if LANG == "English" else "Analyse de l’offre via Affinda…"):
+            with st.spinner("Parsing JD via Affinda…"):
                 aff_jd = parse_jd_affinda(jd_text)
             if aff_jd is None:
                 st.info(T["jd_404"])
         except Exception:
             st.info(T["jd_404"])
 
-    # ---- Scoring (en %) avec explications courtes sous chaque métrique) ----
-    ats = compute_ats_scores(
-        cv_text,
-        jd_text,
-        weights={"similarity": 0.4, "coverage": 0.4, "semantic": 0.2},
-    )
+    # ---------- Scoring (toujours % et affichés) ----------
+    ats = compute_ats_scores(cv_text, jd_text, weights={"similarity": 0.4, "coverage": 0.4, "semantic": 0.2})
 
     with tab1:
         st.subheader(T["summary"])
@@ -239,49 +208,46 @@ if start and can_start:
         missing = ats.get("missing", [])[:30]
         _badges(missing, kind="red")
         st.markdown(f"<div class='small'>{T['missing_help']}</div>", unsafe_allow_html=True)
-        # Phrases automatiques (si OPENAI_API_KEY présent)
+        # Phrases auto-générées qui incluent les mots manquants
         examples = keyword_sentences(missing, jd_text, language=("fr" if LANG == "Français" else "en"))
         if examples:
             st.markdown(f"#### {T['missing_sentences']}")
             for ex in examples:
-                st.write(f"- {ex}")
+                st.write(f"• {ex}")
         st.markdown("</div>", unsafe_allow_html=True)
 
     with tab3:
         st.markdown("<div class='card'>", unsafe_allow_html=True)
         st.markdown(f"**{T['star_what']}**")
+        # STAR détaillé depuis le CV
         st.markdown(f"### {T['star_table']}")
         st_star = star_table_from_resume(cv_text, jd_text, language=("fr" if LANG == "Français" else "en"))
         if st_star:
-            if st_star.get("situation"):
-                st.write(f"S : {st_star['situation']}")
-            if st_star.get("task"):
-                st.write(f"T : {st_star['task']}")
+            if st_star.get("situation"): st.write(f"**S** — {st_star['situation']}")
+            if st_star.get("task"):      st.write(f"**T** — {st_star['task']}")
             actions = st_star.get("actions", [])
             if actions:
-                st.write("A :")
-                for a in actions:
-                    st.write(f"- {a}")
-            if st_star.get("result"):
-                st.write(f"R : {st_star['result']}")
+                st.write("**A** —")
+                for a in actions: st.write(f"• {a}")
+            if st_star.get("result"):    st.write(f"**R** — {st_star['result']}")
             if st_star.get("rewritten_bullet"):
                 st.markdown(f"**{T['star_rewrite']}**")
-                st.write(f"- {st_star['rewritten_bullet']}")
+                st.write(f"• {st_star['rewritten_bullet']}")
 
-        # Trois propositions STAR synthétiques
+        # Bullets STAR globales (3)
         star = star_insights(cv_text, jd_text, language=("fr" if LANG == "Français" else "en"))
         bullets = star.get("bullet_examples", [])
         if bullets:
-            for b in bullets:
-                st.write(f"- {b}")
+            st.markdown("**+ 3 bullets supplémentaires :**")
+            for b in bullets: st.write(f"• {b}")
         suggs = star.get("suggestions", [])
         if suggs:
-            st.markdown("Suggestions :")
-            for s in suggs:
-                st.write(f"- {s}")
+            st.markdown("**Suggestions :**")
+            for s in suggs: st.write(f"- {s}")
         st.markdown("</div>", unsafe_allow_html=True)
 
     with tab4:
+        # Affichage clair d’Affinda (CV) + (JD si dispo)
         st.markdown("### Affinda — CV")
         st.json(aff_cv)
         st.markdown("### Affinda — Offre")
@@ -290,26 +256,25 @@ if start and can_start:
         else:
             st.write(T["no_text"])
 
+        # Actions concrètes post-ATS (guidance utilisateur)
         st.markdown("### " + T["ats_actions"])
-        tips = (
-            [
-                "Vérifiez l’en-tête (coordonnées, liens) et corrigez si nécessaire.",
-                "Groupez vos compétences techniques en 5–8 lignes thématiques.",
-                "Réécrivez vos expériences en reprenant les termes précis de l’offre.",
-                "Quantifiez 1–2 résultats par expérience.",
-                "Ajoutez 2–3 mots-clés manquants que vous pouvez réellement justifier.",
-            ]
-            if LANG == "Français"
-            else [
-                "Check header (contacts, links) and fix if needed.",
-                "Group technical skills into 5–8 themed lines.",
-                "Rewrite experiences reusing exact JD wording.",
-                "Quantify 1–2 results per experience.",
-                "Add 2–3 missing keywords you can actually back up.",
-            ]
-        )
+        tips = [
+            "Vérifiez que vos coordonnées, liens et localisation sont correctement reconnus (corrigez l’en-tête si besoin).",
+            "Regroupez vos compétences techniques en 5-8 lignes thématiques (langages, frameworks, data, devops).",
+            "Alignez vos expériences aux missions/qualifs de l’offre (reformulez avec les mots exacts du JD).",
+            "Quantifiez 1–2 résultats par expérience (%, temps gagné, défauts réduits, utilisateurs touchés).",
+            "Ajoutez 2–3 mots-clés manquants dans des puces où vous avez la preuve (projet, cours, side-project).",
+        ] if LANG == "Français" else [
+            "Check contacts/links/location are correctly parsed (fix header if needed).",
+            "Group technical skills into 5-8 themed lines (languages, frameworks, data, devops).",
+            "Align experiences to JD responsibilities/requirements (reuse exact JD wording).",
+            "Quantify 1–2 results per experience (%/time saved/defects reduced/users reached).",
+            "Weave 2–3 missing keywords into bullets you can prove (project, course, side-project).",
+        ]
         for t in tips:
             st.write(f"- {t}")
 
 else:
-    st.info(T["start_hint"])
+    st.info("➡️ " + ("Ajoutez un **CV** et une **offre** (fichier **ou** texte), puis cliquez sur *Démarrer l’analyse*."
+                     if LANG == "Français" else
+                     "Add a **resume** and a **job description** (file **or** pasted text), then click *Run analysis*."))
